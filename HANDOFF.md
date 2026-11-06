@@ -11,7 +11,7 @@
 **次のセッションは Windows ローカル（`C:\work\BudRec`）で行う。始め方は 0 章「次のセッションの始め方」。**
 コードは v2.18.0 ＋ Gemini の中継（未ビルド・未登録）。端末: かみしろ = v2.17.5（EAS `d56f2589`、2026-11-03）、あか = v1.x（古い）。
 push はユーザーの指示があるときだけ。
-最新の EAS ビルドは **v2.17.5 `d56f2589`**（2026-11-03 成功。APK は expo.dev のビルドのページから。期限 11/17）。その前は v2.16.0 `bb4497fc`、v2.15.2 `84ee9f34`。
+最新の EAS ビルドは **v2.18.0 `25dfa765`**（2026-11-07 起動。中継版。結果は `kakeibo/.build-status.txt` と Discord）。その前は v2.17.5 `d56f2589`（2026-11-03 成功。期限 11/17）、v2.16.0 `bb4497fc`。APK は expo.dev のビルドのページから。
 **端末には EAS のビルドだけを入れる**（GitHub Actions の APK は署名が毎回変わり、上書きできない）。
 
 ## 0. 現在地（2026-11-06 時点）
@@ -95,6 +95,12 @@ push はユーザーの指示があるときだけ。
 ### 残タスク（優先順）
 1. **Gemini のセキュリティ対応（A1 案）の仕上げ**。コード（中継 `proxy/gemini/` とアプリ側 `providers/geminiProxy.ts`）は push 済み・未登録。
    **中継を登録するまで、このコードでビルドした APK は Gemini を呼べない**（読み取り・栄養の調査が止まる）。今の v2.17.5 の APK は古いキーで動く。
+   **2026-11-07 の進み具合**: 1〜3 は済み（Cloudflare は既存アカウント、サブドメイン `svnsfy.workers.dev`。中継の URL は
+   `https://budrec-gemini-proxy.svnsfy.workers.dev`。トークン無しで 401 を確認。秘密の設定 3 つを登録済み）。
+   4 の `.env`・EAS の環境変数は入れ替え済み。**EAS の preview から Google のクライアント ID 2 つとスプレッドシート ID が消えていた**
+   （古いキーを消したときに一緒に消えたと見られる）ので `.env` から入れ直した。今は 4 つ（中継の URL・クライアント ID 2 つ・スプレッドシート ID）。
+   v2.18.0 のビルドを起動（EAS `25dfa765`、2026-11-07）。あかの端末は **GitHub Actions の APK なのでアンインストールが要る**
+   （先に「未送信の変更」「要確認」が 0 件かを確かめ、入れ直した後は前と同じユーザー名を入れる）。
    手順（それぞれ、その段階でユーザーに説明してから行ってもらう）:
    1. Cloudflare のアカウントを作る（無料）
    2. 新しい Gemini のキーを **Google AI Studio** で作る。Cloud コンソールの作成画面では「Generative Language API」は「**Gemini API**」という名前で、
@@ -733,7 +739,8 @@ Google 側で「Missing required parameter: client_id / エラー400」になる
 事前に必要なもの:
 - `app.json` の `extra.eas.projectId`（コミット済み）
 - EAS 環境変数を `preview` 環境に 4 つ登録: `eas env:create --environment preview --name EXPO_PUBLIC_...`
-  （`.env` は EAS のビルドサーバーには存在しないため必須）
+  （`.env` は EAS のビルドサーバーには存在しないため必須）。2026-11-07 から `EXPO_PUBLIC_GEMINI_PROXY_URL`・`EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID`・
+  `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`・`EXPO_PUBLIC_SPREADSHEET_ID`（Sensitive）。ビルド起動時の表示「loaded from the "preview" environment: …」に 4 つ並ぶか見る
 
 **リポジトリは public なので、GitHub Releases に APK を置くのは避ける。**
 APK には `EXPO_PUBLIC_GEMINI_API_KEY` が埋め込まれており、誰でも取り出せてしまう。
