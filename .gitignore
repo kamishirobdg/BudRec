@@ -7,3 +7,6 @@ private/
 
 # ビルド監視スクリプトの一時ファイル
 .build-status*.txt
+
+# wrangler の作業用フォルダ（中継の登録で作られる）
+proxy/gemini/.wrangler/
