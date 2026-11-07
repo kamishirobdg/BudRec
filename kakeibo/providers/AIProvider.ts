@@ -141,17 +141,18 @@ function receiptRules(categories: string[]): string {
 - category: 以下のリストから最も適切な1つを選ぶ。該当が無ければ「その他」。
 - servings: この買い物が**買ってすぐ食べる食事**（コンビニ・スーパーの弁当・おにぎり・サンドイッチ・総菜、テイクアウト、店内飲食）なら何人分か（1 か 2）。
   おにぎり 2 個とお茶は 1 人分、弁当 2 つとお茶 2 本は 2 人分。食材の買い物・買い置き（複数入り・冷凍食品・箱菓子）・食事でない買い物は 0
-- items: 購入品の配列（任意）。${ITEM_FIELDS_GUIDE}
+- items: 購入品の配列（必須）。**レシートが何枚写っていても、1 枚ごとに印字された品目をすべて列挙する。省略しない**。
+  小計・合計・税・お預り・お釣り・ポイントは品目に入れない。品目の行が読めないレシートだけ空配列。${ITEM_FIELDS_GUIDE}
 
 カテゴリ候補:
 ${list}
 
 出力例（レシート 2 枚が写っている画像）:
-{"receipts":[{"store":"セブンイレブン","amount":1280,"date":"2026-04-07","time":"18:42","category":"食費","servings":1,"items":[{"name":"ﾂﾅﾏﾖｵﾆｷﾞﾘ","price":150,"normalized":"ツナマヨおにぎり","quantity":1,"unit":"個","kind":"packaged","storage":"chilled","shelfDays":1,"pieces":1,"ownBrand":true,"mealRole":"main"}]},{"store":"マツモトキヨシ","amount":3480,"date":"2026-04-07","time":"19:05","category":"日用品","servings":0,"items":[]}]}`;
+{"receipts":[{"store":"セブンイレブン","amount":1280,"date":"2026-04-07","time":"18:42","category":"食費","servings":1,"items":[{"name":"ﾂﾅﾏﾖｵﾆｷﾞﾘ","price":150,"normalized":"ツナマヨおにぎり","quantity":1,"unit":"個","kind":"packaged","storage":"chilled","shelfDays":1,"pieces":1,"ownBrand":true,"mealRole":"main"}]},{"store":"マツモトキヨシ","amount":3480,"date":"2026-04-07","time":"19:05","category":"日用品","servings":0,"items":[{"name":"ﾊﾐｶﾞｷｺ ｸﾘｱｸﾘｰﾝ","price":298,"normalized":"クリアクリーン 歯みがき粉","quantity":1,"unit":"本","kind":"non_food","ownBrand":false,"mealRole":"none"},{"name":"ﾃｨｯｼｭ 5ｺ","price":3182,"normalized":"ティッシュペーパー 5箱","quantity":5,"unit":"箱","kind":"non_food","ownBrand":false,"mealRole":"none"}]}]}`;
 }
 
-/** 品目の各項目の説明（レシート・メール共通） */
-const ITEM_FIELDS_GUIDE = `各品目の項目:
+/** 品目の各項目の説明（レシート・メール・品目の読み直しで共通） */
+export const ITEM_FIELDS_GUIDE =`各品目の項目:
   - name: レシート・メールの表記そのまま（半角カナや略称も直さない）
   - price: その品目の金額（数値）
   - normalized: 一般的な品名に直したもの（例: ｺｸｻﾝﾌﾞﾀｺﾏ → 国産豚こま切れ肉）。直せなければ name と同じ。
@@ -242,7 +243,11 @@ const RECEIPT_PROPERTIES = {
   },
 } as const;
 
-const RECEIPT_REQUIRED = ['store', 'amount', 'date', 'category'];
+/** 品目の配列のスキーマ（品目の読み直しでも使う） */
+export const RECEIPT_LINE_ITEMS_SCHEMA = RECEIPT_PROPERTIES.items;
+
+// items は必須（任意だと、軽いモデルが複数枚を並べた写真で品目を省き、メモ欄が空になった。2026-11-07 実機）
+const RECEIPT_REQUIRED = ['store', 'amount', 'date', 'category', 'items'];
 
 /** 1 件分のレシートのスキーマ（写真の振り分けでも使う） */
 export const RECEIPT_ITEM_SCHEMA = {
@@ -399,6 +404,11 @@ function toReceiptData(parsed: any, raw: string, fallbackCategory: string, categ
 
 const ITEM_KINDS: readonly string[] = ['ingredient', 'packaged', 'non_food'];
 const MEAL_ROLES: readonly string[] = ['main', 'side', 'drink', 'sweet', 'none'];
+
+/** モデルが返した品目の配列を整える（配列でなければ空） */
+export function parseReceiptItems(raw: unknown): ReceiptItem[] {
+  return Array.isArray(raw) ? raw.map(toReceiptItem).filter((it): it is ReceiptItem => it !== null) : [];
+}
 
 /** モデルが返した品目を整える。品名の無いものは捨てる */
 function toReceiptItem(raw: any): ReceiptItem | null {

@@ -11,7 +11,7 @@
 import {
   CancelledError, RECEIPT_ITEM_SCHEMA, ReceiptData, buildPhotoPrompt, parseJson, receiptsFromParsed,
 } from './AIProvider';
-import { callGemini, callGeminiDetailed } from './GeminiProvider';
+import { callGemini, callGeminiDetailed, fillMissingItems } from './GeminiProvider';
 import { NUTRIENTS, NUTRIENT_KEYS, Nutrients, sanitizeNutrients } from '../services/Nutrients';
 import { TableFood, findTableFood, kcalAgrees, tableSourceLabel } from '../services/FoodTable';
 
@@ -207,11 +207,14 @@ export async function analyzePhoto(
     { schema: photoSchema(RECEIPT_ITEM_SCHEMA), highRes: true, signal },
   );
   const parsed = parseJson(raw);
-  const dishes = dishesFromParsed(parsed, ctx.inventory.length);
-  return {
-    receipts: receiptsFromParsed({ receipts: Array.isArray(parsed?.receipts) ? parsed.receipts : [] }, raw, categories),
-    dishes:   dishes.length > 0 ? (await refineDishes(imageBase64, ctx, signal)) ?? dishes : dishes,
-  };
+  const firstDishes = dishesFromParsed(parsed, ctx.inventory.length);
+  const firstReceipts = receiptsFromParsed({ receipts: Array.isArray(parsed?.receipts) ? parsed.receipts : [] }, raw, categories);
+  // 品目が空のレシートの読み直しと料理の読み直しは互いに関係ないので並べて行う
+  const [receipts, dishes] = await Promise.all([
+    fillMissingItems(imageBase64, firstReceipts, signal),
+    firstDishes.length > 0 ? refineDishes(imageBase64, ctx, signal).then((d) => d ?? firstDishes) : Promise.resolve(firstDishes),
+  ]);
+  return { receipts, dishes };
 }
 
 /** 料理・食品だけを上位モデルで読み直す。読めない・料理が無いと言われたら null（1 回目の結果を使う） */

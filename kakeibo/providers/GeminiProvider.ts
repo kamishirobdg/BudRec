@@ -4,10 +4,15 @@ import {
   CancelledError,
   QuotaExceededError,
   EMAIL_RECEIPT_SCHEMA,
+  ITEM_FIELDS_GUIDE,
+  RECEIPT_LINE_ITEMS_SCHEMA,
   RECEIPT_LIST_SCHEMA,
   ReceiptData,
+  ReceiptItem,
   buildReceiptPrompt,
   buildEmailPrompt,
+  parseJson,
+  parseReceiptItems,
   parseReceiptList,
   parseReceiptResponse,
 } from './AIProvider';
@@ -38,7 +43,7 @@ export const geminiProvider: AIProvider = {
       { inline_data: { mime_type: 'image/jpeg', data: imageBase64 } },
     ];
     const raw = await callGemini(parts, { schema: RECEIPT_LIST_SCHEMA, highRes: true, signal });
-    return parseReceiptList(raw, categories);
+    return fillMissingItems(imageBase64, parseReceiptList(raw, categories), signal);
   },
 
   async extractEmail(emailText: string, categories: string[]): Promise<ReceiptData> {
@@ -49,6 +54,72 @@ export const geminiProvider: AIProvider = {
     return parseReceiptResponse(raw, categories);
   },
 };
+
+const FILL_ITEMS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    receipts: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { index: { type: 'NUMBER' }, items: RECEIPT_LINE_ITEMS_SCHEMA },
+        required: ['index', 'items'],
+        propertyOrdering: ['index', 'items'],
+      },
+    },
+  },
+  required: ['receipts'],
+};
+
+/**
+ * 合計金額は読めたのに品目が空のレシートだけ、上位モデルで品目を読み直す（1 回だけ）。
+ * 軽いモデルは、1 枚に何枚も並べたレシートで品目を省くことがあり、メモ欄・品目のシートが空になっていた（2026-11-07 実機）。
+ * 読み直せなければ元のまま返す（レシートの登録は止めない）。
+ */
+export async function fillMissingItems(
+  imageBase64: string,
+  receipts: ReceiptData[],
+  signal?: AbortSignal,
+): Promise<ReceiptData[]> {
+  const targets = receipts
+    .map((r, index) => ({ r, index }))
+    .filter(({ r }) => r.amount > 0 && !(r.items && r.items.length > 0));
+  if (targets.length === 0) return receipts;
+
+  const list = targets
+    .map(({ r, index }) => `- index ${index}: ${r.store || '(店名不明)'} / 合計 ${r.amount} 円${r.date ? ` / ${r.date}` : ''}${r.time ? ` ${r.time}` : ''} / servings ${r.servings ?? 0}`)
+    .join('\n');
+  try {
+    const raw = await callGemini(
+      [
+        { text: `あなたはレシートOCRアシスタントです。写真に写っているレシートのうち、下に挙げたものについて、印字された購入品をすべて読み取り、JSONのみを返してください。説明文・コードブロック記号・前後のテキストは一切不要です。
+
+対象のレシート（店名と合計金額で見分ける。index は返すときにそのまま使う）:
+${list}
+
+- receipts: 対象のレシートごとに {"index": 上の index, "items": [...]} を 1 つ
+- items: そのレシートに印字された購入品を上から順にすべて。小計・合計・税・お預り・お釣り・ポイントは入れない。品目の行が読めなければ空配列
+${ITEM_FIELDS_GUIDE}` },
+        { inline_data: { mime_type: 'image/jpeg', data: imageBase64 } },
+      ],
+      // 1 回目（軽いモデル）が省いたものなので上位モデルを先に試す
+      { schema: FILL_ITEMS_SCHEMA, highRes: true, signal, quality: true, maxModels: 2 },
+    );
+    const parsed = parseJson(raw);
+    const found = new Map<number, ReceiptItem[]>();
+    for (const e of Array.isArray(parsed?.receipts) ? parsed.receipts : []) {
+      const index = Number(e?.index);
+      if (!targets.some((t) => t.index === index)) continue;
+      const items = parseReceiptItems(e?.items);
+      if (items.length > 0) found.set(index, items);
+    }
+    return receipts.map((r, i) => (found.has(i) ? { ...r, items: found.get(i) } : r));
+  } catch (e) {
+    if (e instanceof CancelledError) throw e;
+    console.warn('[OCR] 品目の読み直しができなかったため、品目なしで登録する:', e instanceof Error ? e.message : e);
+    return receipts;
+  }
+}
 
 export interface CallOptions {
   /** responseSchema に渡す出力スキーマ。形式崩れと項目欠落を防ぐ（tools と併用しない） */
