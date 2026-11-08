@@ -10,7 +10,7 @@
  *
  * 1 枚の結果:
  * - 1 件だけ読めた → そのまま保存して画像を消す（`saved` イベントでトーストを出す）
- * - 2 件以上読めた → `review`（撮影画面の「要確認」から確認して保存）
+ * - 2 件以上読めた → 明らかに問題なければ保存（`AutoRegister.ts`）。怪しければ `review`（撮影画面の「要確認」から確認して保存）
  * - 2 回失敗した   → `failed`
  * - 中止された     → `stopped`（中止を押した時点の OCR 待ちもすべて `stopped`）
  * - 認証切れ       → `queued` のまま止めて `auth-failed` を出す（再ログイン後に続きから）
@@ -33,6 +33,7 @@ import { archiveMealPhoto, mealPhotoRef } from './PhotoStore';
 import { mealExists, mealsSheetName } from './MealService';
 import { existingEntryIds, getRows, sheetNameFromTimestamp } from './SheetsService';
 import { findSameReceipt } from './DuplicateDetector';
+import { autoRegisterBlocker } from './AutoRegister';
 import { ensureMealShared } from './SharedPhotos';
 import { researchSomePending } from './FoodService';
 import { fillSomeImages } from './FoodImages';
@@ -273,7 +274,7 @@ async function processOne(item: ReceiptQueue.ReceiptItem): Promise<Outcome> {
  * 振り分けた結果を書く。何度呼ばれても同じ結果になるように、書けているものは飛ばす
  * （支出行は ID がシート・未送信キューにあるか、食事は meal_id があるかで見る）。
  *
- * - レシート 1 件 → 登録。2 件以上 → 保存前の確認（「要確認」）
+ * - レシート 1 件 → 登録。2 件以上 → 明らかに問題なければ登録、怪しければ保存前の確認（「要確認」）
  * - 料理・食品 → 食事として記録（同じ写真のレシートがあればそれにひも付ける）
  * - 写真: 食事の写真としてコピーを残し、レシートとして登録したものはレシートの写真として移す
  */
@@ -284,6 +285,8 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
   let saved: ExpenseRow[] = [];
   /** 登録済みのレシートと同じだったので登録しなかった（「要確認」から登録もできる） */
   let sameAs: ExpenseRow | null = null;
+  /** 2 件以上読めて、確認なしでは登録しない */
+  let reviewMany = false;
   if (a.receiptRows.length === 1) {
     const existing = await existingEntryIds(a.receiptRows);
     saved = a.receiptRows.filter((r) => existing.has(r.entryId ?? ''));
@@ -296,6 +299,20 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
       saved = [...saved, ...res.saved];
       messages.push(res.message);
     }
+  } else if (a.receiptRows.length > 1) {
+    const existing = await existingEntryIds(a.receiptRows);
+    saved = a.receiptRows.filter((r) => existing.has(r.entryId ?? ''));
+    const remaining = a.receiptRows.filter((r) => !existing.has(r.entryId ?? ''));
+    // 書けている行があるのは、前回確認なしで登録すると決めて途中で終了されたとき。続きを書く
+    const blocker = saved.length > 0 ? null : await manyReceiptsBlocker(remaining);
+    if (blocker) {
+      console.log('[OcrWorker] 要確認に回す:', blocker);
+      reviewMany = true;
+    } else if (remaining.length > 0) {
+      const res = await saveReceiptRows(remaining);
+      saved = [...saved, ...res.saved];
+      messages.push(res.message);
+    }
   }
 
   let meal: MealResult | null = null;
@@ -303,12 +320,12 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
   // 同じ名前のファイルがあれば何もしないので、何度呼んでもよい
   if (a.dishes.length > 0) archiveMealPhoto(item.uri, true);
   if (a.dishes.length > 0 && !(await mealExists(mealsSheetName(epochToTimestamp(shotAt)), a.mealId))) {
-    meal = await recordMeal(a, shotAt, mealPhotoRef(item.uri), saved[0] ? receiptCandidateOf(saved[0]) : null);
+    meal = await recordMeal(a, shotAt, mealPhotoRef(item.uri), a.receiptRows.length === 1 && saved[0] ? receiptCandidateOf(saved[0]) : null);
     messages.push(mealMessage(meal, meal.attached ? 'レシートから登録した食事に写真を付けました' : '食事を記録しました'));
   }
 
-  if (a.receiptRows.length > 1) {
-    // 誤読が起きやすいので保存前に見せる
+  if (reviewMany) {
+    // 怪しいものがあるので保存前に見せる
     ReceiptQueue.setStatus(item.uri, 'review', { rows: a.receiptRows });
   } else if (sameAs) {
     // 消さずに「要確認」に残す。本当に別の買い物なら「確認」から登録できる
@@ -321,12 +338,30 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
   }
 
   if (messages.length > 0) emit({ type: 'saved', message: messages.join('\n') });
-  // この写真の食事に付けたレシートを、ほかの食事にまで付けない
-  if (saved.length > 0 && a.dishes.length === 0) await linkSavedReceipts(saved);
+  // この写真の食事に付けたレシートを、ほかの食事にまで付けない（2 件以上は「要確認」から保存したときと同じく前後の食事にひも付ける）
+  if (saved.length > 0 && (a.dishes.length === 0 || a.receiptRows.length > 1)) await linkSavedReceipts(saved);
   // 未送信に積んだうえで再サインインが要る状態になった。記録は後で届くので、ここで止める
   if (meal?.authFailed) return 'auth-failed';
   if (meal?.sharedMeal) await ensureMealShared(meal.rows, meal.rows[0]?.updatedBy ?? '');
   return 'done';
+}
+
+/** 2 件以上のレシートを確認なしで登録できない理由。登録してよければ null */
+async function manyReceiptsBlocker(rows: ExpenseRow[]): Promise<string | null> {
+  const reason = autoRegisterBlocker(rows);
+  if (reason) return reason;
+  const bySheet = new Map<string, ExpenseRow[]>();
+  try {
+    for (const r of rows) {
+      const name = sheetNameFromTimestamp(r.timestamp);
+      if (!bySheet.has(name)) bySheet.set(name, await getRows(name));
+      if (findSameReceipt(r, bySheet.get(name)!)) return `${r.store} ¥${r.amount}: 登録済みのレシートと同じ`;
+    }
+  } catch (e) {
+    if (e instanceof AuthError) throw e;
+    return `登録済みのレシートと照らし合わせられなかった: ${e instanceof Error ? e.message : e}`;
+  }
+  return null;
 }
 
 /** 撮り直した同じレシートが登録済みなら、その行。読めなければ null（いつもどおり登録する。一覧の重複の警告は残る） */
