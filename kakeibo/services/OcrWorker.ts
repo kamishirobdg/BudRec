@@ -285,8 +285,8 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
   let saved: ExpenseRow[] = [];
   /** 登録済みのレシートと同じだったので登録しなかった（「要確認」から登録もできる） */
   let sameAs: ExpenseRow | null = null;
-  /** 2 件以上読めて、確認なしでは登録しない */
-  let reviewMany = false;
+  /** 2 件以上読めて、確認なしでは登録しない理由（「要確認」の一覧に出す） */
+  let reviewMany: string | null = null;
   if (a.receiptRows.length === 1) {
     const existing = await existingEntryIds(a.receiptRows);
     saved = a.receiptRows.filter((r) => existing.has(r.entryId ?? ''));
@@ -307,7 +307,7 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
     const blocker = saved.length > 0 ? null : await manyReceiptsBlocker(remaining);
     if (blocker) {
       console.log('[OcrWorker] 要確認に回す:', blocker);
-      reviewMany = true;
+      reviewMany = blocker;
     } else if (remaining.length > 0) {
       const res = await saveReceiptRows(remaining);
       saved = [...saved, ...res.saved];
@@ -326,7 +326,7 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
 
   if (reviewMany) {
     // 怪しいものがあるので保存前に見せる
-    ReceiptQueue.setStatus(item.uri, 'review', { rows: a.receiptRows });
+    ReceiptQueue.setStatus(item.uri, 'review', { rows: a.receiptRows, error: `${a.receiptRows.length} 件・${reviewMany}` });
   } else if (sameAs) {
     // 消さずに「要確認」に残す。本当に別の買い物なら「確認」から登録できる
     ReceiptQueue.setStatus(item.uri, 'review', { rows: a.receiptRows, error: '登録済みのレシートと同じ（登録していません）' });
@@ -359,7 +359,8 @@ async function manyReceiptsBlocker(rows: ExpenseRow[]): Promise<string | null> {
     }
   } catch (e) {
     if (e instanceof AuthError) throw e;
-    return `登録済みのレシートと照らし合わせられなかった: ${e instanceof Error ? e.message : e}`;
+    console.warn('[OcrWorker] 登録済みのレシートと照らし合わせられなかった:', e instanceof Error ? e.message : e);
+    return '登録済みのレシートと照らし合わせられなかった';
   }
   return null;
 }

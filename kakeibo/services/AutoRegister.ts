@@ -21,7 +21,8 @@ export function autoRegisterBlocker(rows: ExpenseRow[], now: number = Date.now()
     const label = `${r.store.trim() || '店名なし'} ¥${r.amount}`;
     if (!r.store.trim() || !(r.amount > 0)) return `${label}: 店名か金額が読めていない`;
     if (!r.timePrinted) return `${label}: 日時が印字から取れていない`;
-    const date = r.timestamp.slice(0, 10);
+    // レシートの行は「YYYY/MM/DD HH:mm:ss」。比べる前に「-」に揃える（v2.19.0 ではこれが無く、全件「日付が未来」になっていた）
+    const date = r.timestamp.slice(0, 10).replace(/\//g, '-');
     if (date > today)  return `${label}: 日付が未来`;
     if (date < oldest) return `${label}: 日付が古すぎる`;
     const items = r.items ?? [];
