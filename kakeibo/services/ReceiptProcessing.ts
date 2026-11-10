@@ -10,7 +10,7 @@ import { getCurrentUser } from './UserService';
 import * as CategoryService from './CategoryService';
 import * as LastBatch from './LastBatchService';
 import * as Demo from './DemoService';
-import { recordPurchases } from './FoodService';
+import { recordReceiptPurchases } from './FoodService';
 import { getProvider } from '../providers';
 import type { ReceiptData } from '../providers';
 
@@ -81,7 +81,7 @@ export async function saveReceiptRows(rows: ExpenseRow[]): Promise<SaveResult> {
 
   if (saved.length === 0) throw new Error('スプレッドシートに書き込めませんでした');
   // 食品データに購入回数と価格を記録する（栄養は空き時間に調べる）
-  for (const r of saved) await recordPurchases(r.items ?? [], r.store);
+  await recordReceiptPurchases(saved);
   // 一覧の「前回の登録」から後で見直せるようにする。
   // デモ中は appendRow がメモリ上のオーバーレイに積むだけで実データは書かれないが、
   // saved にはマスク前の実データ（店名・金額）が入っているため、

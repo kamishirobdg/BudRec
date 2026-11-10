@@ -129,6 +129,16 @@ export async function runPending(): Promise<void> {
     await p;
     if (loopPromise === p) break;
   }
+  await linkChain;
+}
+
+/** 登録したレシートの食事へのひも付け。OCR を待たせないよう裏で 1 つずつ行う（定期実行は runPending が終わりを待つ） */
+let linkChain: Promise<void> = Promise.resolve();
+
+function linkInBackground(saved: ExpenseRow[]): void {
+  linkChain = linkChain
+    .then(() => linkSavedReceipts(saved))
+    .catch((e) => console.warn('[OcrWorker] レシートのひも付けに失敗:', e instanceof Error ? e.message : e));
 }
 
 let researching = false;
@@ -339,7 +349,7 @@ async function writeAnalysis(item: ReceiptQueue.ReceiptItem, a: StoredAnalysis):
 
   if (messages.length > 0) emit({ type: 'saved', message: messages.join('\n') });
   // この写真の食事に付けたレシートを、ほかの食事にまで付けない（2 件以上は「要確認」から保存したときと同じく前後の食事にひも付ける）
-  if (saved.length > 0 && (a.dishes.length === 0 || a.receiptRows.length > 1)) await linkSavedReceipts(saved);
+  if (saved.length > 0 && (a.dishes.length === 0 || a.receiptRows.length > 1)) linkInBackground(saved);
   // 未送信に積んだうえで再サインインが要る状態になった。記録は後で届くので、ここで止める
   if (meal?.authFailed) return 'auth-failed';
   if (meal?.sharedMeal) await ensureMealShared(meal.rows, meal.rows[0]?.updatedBy ?? '');

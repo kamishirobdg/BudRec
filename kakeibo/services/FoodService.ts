@@ -373,8 +373,14 @@ interface PendingPurchase {
  * 失敗しても投げない（登録は済んでいる）。記録できなかった分は端末に残して後で記録する。
  */
 export async function recordPurchases(items: ReceiptItem[], store = ''): Promise<void> {
+  return recordReceiptPurchases([{ items, store }]);
+}
+
+/** 複数のレシートの品目をまとめて記録する（食品データの読み書きが 1 回で済む） */
+export async function recordReceiptPurchases(receipts: { items?: ReceiptItem[]; store: string }[]): Promise<void> {
   if (await Demo.isDemo()) return;
-  const food: Purchase[] = items.filter((it) => it.kind && it.kind !== 'non_food').map((it) => ({ ...it, store }));
+  const food: Purchase[] = receipts.flatMap(({ items, store }) =>
+    (items ?? []).filter((it) => it.kind && it.kind !== 'non_food').map((it) => ({ ...it, store })));
   if (food.length === 0) return;
   try {
     await writePurchases(food);
